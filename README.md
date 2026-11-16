@@ -1,6 +1,10 @@
-# Self-Evolving Agent Harness
+# 动手学习自进化智能体
 
-让 On-call Agent 持续巡检、接手告警，并把事故经历转成经过评测的 Skill。包含运行系统、23 个独立实验和一个完整 Workshop。
+让 Agent 在持续运行中积累经验、改进方法，并把改进带到后续任务。
+
+从持续巡检的 On-call Agent 开始，动手串起任务执行、记忆维护、Skill 演化、评测与发布。23 个独立实验分别拆解其中的机制，综合 Workshop 将它们接成支持持续运行的系统。
+
+模型原理、调用接口与 Agent 基本结构，可从[动手学习大模型系统](https://github.com/tylerelyt/llm-sys-workshop)入手。
 
 ## Run
 
