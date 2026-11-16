@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""执行本讲 Notebook；离线检查与真实模型观察分别记录，不使用历史回放。"""
+"""执行本讲 Notebook；保存轨迹练习不替代本次原生运行验收。"""
 import argparse
 import importlib.util
 import json
@@ -42,6 +42,7 @@ def main():
         JUPYTER_CONFIG_PATH=str(out/"jupyter-config"),
         IPYTHONDIR=str(out/"ipython"),
         LESSON16_RUN_MODEL="1" if args.mode == "live" else "0",
+        LESSON16_NATIVE_WORKSHOP="1",
         LESSON16_VALIDATION_ID=args.run_id,
     )
     if args.mode == "offline":

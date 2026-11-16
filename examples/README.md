@@ -6,6 +6,12 @@
 - **10—23 / Hermes**：仓库根目录 `make setup`，再按本讲命令运行。
 - **完整 On-call 系统**：根目录 `make demo`；[逐步实现](../workshop/capstone/lab/README.md)。
 
+## 从基础机制到持续改进
+
+[动手学习大模型系统](https://github.com/tylerelyt/llm-sys-workshop) 中的 [Agent Loop 与 Harness](https://github.com/tylerelyt/llm-sys-workshop/tree/main/chapter9/mcp_harness)、[文件系统记忆](https://github.com/tylerelyt/llm-sys-workshop/tree/main/chapter8/filesystem_memory)和 [Skill 加载](https://github.com/tylerelyt/llm-sys-workshop/tree/main/chapter9/pi_skills)拆解基础机制。本目录进一步观察：怎样从执行经历提炼方法、修订过时记忆、检查方法改动，并让后续新任务采用获准版本。各讲仍可独立进入，无需先跑完基础项目。
+
+第 [16 讲](16-skill-incremental-patch/README.md#先做一次方法迭代判断)先用已有轨迹练习一次方法迭代：提出修改，再根据迁移与旧任务的回放决定留改；实时模型执行是另一个显式入口。
+
 ## 逐讲练习
 
 | 讲次 | 关键词 | 文章主题 | 代码与运行说明 |

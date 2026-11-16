@@ -1,12 +1,28 @@
-# 第16讲：把单告警 Skill 扩展到关联调查
+# 第16讲：让已有 Skill 随新任务迭代
 
-已有方法能排查单条告警，遇到多个服务同时异常时却未必够用。本练习先完成一次多服务调查，再主动触发 Hermes 原生后台复盘，观察它是否修订同一个 `oncall-alert-triage`，最后用新会话分别回放多告警和单告警任务。
+关键词：**迭代**。从一次完成的调查中判断哪些做法值得写回同一个 `oncall-alert-triage`，再用新现场与旧任务决定继续修订还是保持原版。
 
-## 本讲独立练习
+本讲独立运行，不需要先做上一讲。沿用本讲已有的 east、west、single 构造现场：先提出最小方法改动，再对照候选和回放决定留改。主要产物是你的修改判断、同名方法差异，以及支持保留或继续修订的任务证据。
 
-起点是本目录给定的一份单告警 Skill，无需先运行上一讲。新现场同时包含共同故障和独立故障。先找出旧流程漏掉的条件，再检查后台是否先读原文、以 `patch` 修订同名方法并同步参考文件。采用后分别回放单告警与多告警。
+## 先做一次方法迭代判断
 
-交付原方法、候选差异、对应的写入与回读回执，以及两个后续任务的结果。文件只发生变化时，继续核对新增步骤和旧路径各自的执行依据。
+打开 [workshop.ipynb](workshop.ipynb)，先完成前半段：
+
+1. 读原版与已经成功的 east 调查，写下是否需要改方法、最小修改、适用边界和要保留的旧路径。成功调查也可能有值得沉淀的做法，但不意味着必须修改。
+2. 写好判断后打开 `SHOW_CANDIDATE`，查看原生修订和 west、single 回放；决定保留哪些新增步骤、哪里还要改，或为什么保留原版。
+3. 再打开 `SHOW_REVISION`，查看审阅代理补丁和它的后续回放。决定这条修改是否暂留，并区分方法规则、执行偏离与报告引用问题。
+
+默认不启动 Hermes，也不调用模型；需要 Notebook 环境，终端也能只用 Python 分段阅读：
+
+```bash
+python3 examples/16-skill-incremental-patch/iteration_case.py --stage origin
+# 写下最小修改与依据后，再查看：
+python3 examples/16-skill-incremental-patch/iteration_case.py --stage candidate
+# 根据回放决定留改后，再查看：
+python3 examples/16-skill-incremental-patch/iteration_case.py --stage revision
+```
+
+材料是 2026-11-15 已保存的在线模型运行节选，工具在构造现场真实执行，原回答保留原文，可能有误。[数据与来源边界](materials/README.md)。它们没有验证你的新补丁；没有原版在同一 west 现场的配对，也不能据此声称全面增益。下面的原生运行入口用于产生你自己的记录。
 
 ## 运行与停止
 
@@ -30,7 +46,7 @@ bash examples/16-skill-incremental-patch/run.sh --live
 
 终端按 Ctrl-C 停止；脚本只回收自己启动的复盘进程，关闭 Agent 与 SessionDB，保留本次记录。没有常驻服务，不需要 `lab down`。每次使用新的 `runtime/native-时间-随机编号/`，不触碰个人 `~/.hermes`。
 
-也可打开 [workshop.ipynb](workshop.ipynb)，使用仓库的 Python 3.12 Notebook 环境，从上到下运行；Hermes 仍使用 `.deps/hermes-agent/.venv/bin/python`。默认不运行模型，按说明开启 `RUN_MODEL`；中断后执行收尾格。Notebook 不附带历史模型输出。
+在 [workshop.ipynb](workshop.ipynb) 后半段将 `RUN_NATIVE_WORKSHOP` 改为 True，再显式开启 `RUN_MODEL`，才会执行本次模型任务；Hermes 使用 `.deps/hermes-agent/.venv/bin/python`。中断后执行收尾格。本次结果单独写入新目录，不拿前面的保存轨迹补齐。
 
 ## 系统设计题
 
@@ -94,6 +110,11 @@ PYTHONDONTWRITEBYTECODE=1 .deps/hermes-agent/.venv/bin/python -B \
 
 业务数据是 [scenario.py](scenario.py) 中的构造现场，不连接生产监控。运行记录可能包含完整输入输出，均不提交 Git；分享前检查凭据和个人信息。旧历史回放不用于本次验收。
 
-2026-10-31 最后一次实跑的前台调查通过：查齐指标、日志、拓扑、调用链与组件探测，正确区分共同故障和独立故障。后台曾完整读取主文件和引用，但后续写入被原生先读后写检查拒绝，重复读取又返回 `unchanged/content_returned=false`。它最终仅用 `edit` 整篇重写了主文件，`patch` 调用均未成功，引用写入仍被拒绝，修改后的主文件也未回读。后台达到16次迭代上限，`completed=false`。
+<details>
+<summary>较早一次原生运行的失败边界（2026-10-31）</summary>
+
+这份历史记录早于前面的保存轨迹。2026-10-31 的一次运行中，前台调查通过：查齐指标、日志、拓扑、调用链与组件探测，正确区分共同故障和独立故障。后台曾完整读取主文件和引用，但后续写入被原生先读后写检查拒绝，重复读取又返回 `unchanged/content_returned=false`。它最终仅用 `edit` 整篇重写了主文件，`patch` 调用均未成功，引用写入仍被拒绝，修改后的主文件也未回读。后台达到16次迭代上限，`completed=false`。
 
 这次记录暴露了固定版本中并行工具读取标记与重复读取去重的交互限制，不是少发一次读取请求。课程保留原生行为和拒绝结果，没有关闭检查、补写引用或重跑到成功。候选未被采用，原教学库未变，多告警与单告警的新会话回放均未执行。因此能确认前台查清了这次故障，不能确认原生增量修订完整生效，也不能宣称保留了旧任务能力。
+
+</details>

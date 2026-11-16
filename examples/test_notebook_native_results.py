@@ -39,18 +39,23 @@ sys.exit(1)
 '''.replace('LESSON_NUMBER', 'LESSON' + number)
                 (here / 'native_workshop.py').write_text(fixture)
                 notebook = json.loads((ROOT / lesson / 'workshop.ipynb').read_text())
-                setup = ast.parse(''.join(notebook['cells'][1]['source']))
-                stop = next(n for n in setup.body if isinstance(n, ast.FunctionDef) and n.name == 'stop_owned')
+                def native_cell(role, fallback):
+                    return next((c for c in notebook['cells']
+                                 if c.get('metadata', {}).get('native_role') == role),
+                                notebook['cells'][fallback])
+                setup = ast.parse(''.join(native_cell('setup', 1)['source']))
+                stop = next(n for n in ast.walk(setup) if isinstance(n, ast.FunctionDef) and n.name == 'stop_owned')
                 scope = {'Path': Path, 'HERE': here, 'HERMES_PYTHON': Path(sys.executable), 'process': None,
                          'os': os, 'signal': signal, 'subprocess': subprocess,
+                         'RUN_NATIVE_WORKSHOP': True,
                          'env': {**os.environ, 'PYTHONPATH': str(ROOT),
                                  'LESSON' + number + '_VALIDATION_ID': 'current-attempt'}}
                 exec(compile(ast.Module(body=[stop], type_ignores=[]), '<stop-owned>', 'exec'), scope)
                 output = io.StringIO()
                 with patch.object(sys, 'path', [str(ROOT / lesson), *sys.path]), patch.dict(os.environ, {'LESSON' + number + '_RUN_MODEL': '1',
                         'LESSON' + number + '_VALIDATION_ID': 'current-attempt'}), redirect_stdout(output):
-                    exec(''.join(notebook['cells'][7]['source']), scope)
-                    exec(''.join(notebook['cells'][9]['source']), scope)
+                    exec(''.join(native_cell('live', 7)['source']), scope)
+                    exec(''.join(native_cell('observation', 9)['source']), scope)
                 result = scope['live_result']
                 self.assertEqual(result['returncode'], 1)
                 self.assertEqual(result['status'], 'failed')
