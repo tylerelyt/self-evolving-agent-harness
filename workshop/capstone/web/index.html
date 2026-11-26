@@ -46,7 +46,7 @@
       <section id="metrics" class="page" hidden><div id="metrics-content"></div></section>
       <section id="logs" class="page" hidden><div class="card"><div class="card-title"><h3>请求日志</h3><span id="log-count" class="tiny muted"></span></div><div class="log-filters"><input id="log-search" type="search" placeholder="筛选日志内容…" aria-label="筛选日志内容"><select id="log-level" aria-label="筛选日志级别"><option value="">全部状态</option><option value="error">失败请求</option><option value="success">成功请求</option></select></div><div id="logs-content"></div></div></section>
       <section id="changes" class="page" hidden><div id="changes-content"></div></section>
-      <section id="memory" class="page" hidden><div class="buttons" style="margin-bottom:16px"><button data-memory-view="facts" aria-pressed="true">事故事实</button><button data-memory-view="diagnostic" aria-pressed="false">入口与 Memory 修订</button></div><div id="memory-facts"><div class="card-title"><h3>已验证的历史事实</h3><button id="review-memory" class="small">复盘已恢复事故</button></div><div id="memory-content"></div></div><div id="diagnostic-content" hidden></div></section>
+      <section id="memory" class="page" hidden><div class="buttons" style="margin-bottom:16px"><button data-memory-view="facts" aria-pressed="true">事故事实</button><button data-memory-view="diagnostic" aria-pressed="false">入口与 Memory 修订</button></div><div id="memory-facts"><div class="card-title"><h3>已验证的历史事实</h3><button id="review-memory" class="small">复盘已恢复事故</button></div><div id="memory-content"></div><details id="team-knowledge" class="card" hidden><summary>团队手册 · OpenViking</summary><div id="knowledge-manuals"></div><form id="publish-manual"><p>先在服务筛选器选择手册适用的环境和服务。</p><div class="buttons"><input name="title" placeholder="手册标题" aria-label="手册标题" required maxlength="120"><input name="source" placeholder="来源或发布版本" aria-label="手册来源" required maxlength="200"></div><textarea name="content" aria-label="手册正文" placeholder="手册正文" rows="4" required maxlength="6000"></textarea><div class="buttons"><button type="submit" class="small">发布手册</button></div></form></details></div><div id="diagnostic-content" hidden></div></section>
       <section id="design" class="page" hidden><div id="design-content"></div></section>
       <section id="learning" class="page" hidden><div class="buttons" style="margin-bottom:16px"><button data-learning-view="learning" aria-pressed="true">学习与采用</button><button data-learning-view="rollback" aria-pressed="false">正式版本回退</button></div><div id="learning-content"></div><div id="rollback-content" hidden></div></section>
     </div>
@@ -54,7 +54,8 @@
       <div class="agent-head"><div class="row"><div class="agent-label"><span class="agent-orb" aria-hidden="true">✧</span><h2>SRE Agent</h2><span id="chat-status" class="badge">离线</span></div><button id="new-chat" class="new-chat" aria-label="新建对话" title="开始独立的新会话">＋ 新建对话</button></div><p id="chat-model" class="agent-model">等待接入</p><div class="chat-session"><select id="conversation-select" aria-label="切换历史对话"><option value="">暂无对话</option></select></div><p id="chat-context" class="chat-context">当前现场 · 概览 / 全部服务</p><p class="tiny muted" style="font-size:9px;margin-top:3px">应用代码后，新建会话体验新能力。</p></div>
       <div id="chat-body" class="chat-body" aria-live="polite"><div id="chat-empty" class="chat-empty"><div class="agent-orb" style="margin:auto" aria-hidden="true">✧</div><h3>Agent 尚未接入</h3><p>服务现场已经就绪。接入 Agent 后，可以直接描述调查任务，并在这里持续追问。</p><button id="offline-action" class="small offline-action">接入 Agent</button></div><div id="chat-messages"></div><div id="chat-progress"></div><div id="chat-job-error"></div></div>
       <div id="thread-area" class="thread-area" hidden><div class="thread-title">调查成员</div><div id="thread-grid" class="thread-grid"></div></div>
-      <form id="chat-form" class="composer"><label for="chat-question" class="eyebrow" hidden>向 SRE Agent 提问</label><textarea id="chat-question" placeholder="向 Agent 描述任务或继续追问…" aria-label="向 Agent 描述任务或继续追问" rows="3" disabled></textarea><div class="composer-foot"><span id="composer-hint" class="composer-hint">接入后即可开始调查</span><button id="chat-send" type="submit" class="primary" disabled>发送</button></div></form>
+      <div id="correction-receipt" class="agent-foot" role="status" hidden></div>
+      <form id="chat-form" class="composer"><label for="chat-question" class="eyebrow" hidden>向 SRE Agent 提问</label><textarea id="chat-question" placeholder="向 Agent 描述任务或继续追问…" aria-label="向 Agent 描述任务或继续追问" rows="3" disabled></textarea><div class="composer-foot"><span id="composer-hint" class="composer-hint">接入后即可开始调查</span><button id="chat-correct" type="button" class="small" hidden>提交排查纠正</button><button id="chat-send" type="submit" class="primary" disabled>发送</button></div></form>
       <div class="agent-foot">结论依据本次工具结果；历史事实会单独引用。</div>
     </aside>
   </main>
@@ -166,13 +167,14 @@
       body+=windows.length?'<table class="data-table"><thead><tr><th>窗口</th><th>时间范围</th><th>请求 / 5xx</th><th>巡检证据</th></tr></thead><tbody>'+windows.map((entry,index)=>'<tr><td>'+(index+1)+'</td><td>'+time(entry.observation.window_start)+' → '+time(entry.observation.window_end)+'</td><td>'+esc(entry.observation.requests)+' / 0</td><td>'+sessionButton(entry.source,entry.session_id,'Item '+entry.report_item_id,entry.report_item_id)+'</td></tr>').join('')+'</tbody></table>':'<p class="tiny muted">尚无符合条件的执行后窗口，巡检仍在继续。</p>';
     }
     if(status==='verifying')body+='<div class="alert-banner">已记录本地批准并执行受控恢复，正在等待两个独立健康窗口。</div>';
+    if(status==='pending_reconciliation')body+='<div class="alert-banner">原操作仍待核实。使用原操作号查回执，确认前避免重复执行。</div>';
     if(status==='recovered')body+='<div class="alert-banner clear">后续巡检已验证恢复，并将健康检查点关联回这起事故。</div>';
     body+=details('申请、批准与执行证据',request,'recovery-'+request.operation);
     if(recoveryError)body+='<div class="chat-error">'+esc(recoveryError)+'</div>';
     setContent('recovery-content',body);
-    $('approve-recovery').hidden=status!=='awaiting_approval';
+    $('approve-recovery').hidden=status!=='awaiting_approval'||state.require_cli_approval;
     $('approve-recovery').disabled=recoveryBusy||!canApproveRecovery(request);
-    $('recovery-action-note').textContent=recoveryBusy?'正在提交本次明确批准…':status==='awaiting_approval'?'批准记录代表当前本地工作台的演练确认。':status==='verifying'?'执行完成后仍需等待巡检验证。':'恢复记录已保留，可回查原始证据。';
+    $('recovery-action-note').textContent=recoveryBusy?'正在提交本次明确批准…':status==='awaiting_approval'?(state.require_cli_approval?'此运行需要在 CLI 逐笔确认后执行。':'批准记录代表当前本地工作台的演练确认。'):status==='verifying'?'执行完成后仍需等待巡检验证。':'恢复记录已保留，可回查原始证据。';
   }
   async function requestRecovery(item){
     if(recoveryBusy)return;
@@ -220,6 +222,14 @@
   function renderOverview(){const rows=services(),all=incidents().sort((a,b)=>Number(a.status==='recovered')-Number(b.status==='recovered')||(b.observed_at||0)-(a.observed_at||0)),active=all.filter(item=>item.status!=='recovered'),requests=rows.reduce((sum,row)=>sum+Number(row.metrics?.requests||0),0),p95=rows.filter(row=>row.metrics?.p95_ms!=null).map(row=>Number(row.metrics.p95_ms));const values=[['当前告警',active.length,'等待调查或恢复'],['异常服务',rows.filter(row=>row.health==='abnormal'||row.health==='unavailable').length,'当前指标窗口'],['请求总数',requests.toLocaleString('zh-CN'),'最近 30 秒'],['最高 P95',p95.length?Math.max(...p95).toFixed(0):'—','毫秒 · 所选服务']];
     let body='<div class="summary">'+values.map(([label,value,note])=>'<div class="stat"><div class="stat-label">'+esc(label)+'</div><div class="stat-value">'+esc(value)+'</div><div class="stat-note">'+esc(note)+'</div></div>').join('')+'</div>';
     body+='<div class="alert-banner '+(!active.length?'clear':'')+'"><span class="dot '+(active.length?'bad':'good')+'"></span><span>'+esc(active.length?active.length+' 起事故正在调查或等待恢复':'当前没有待处理的事故告警')+'</span></div>';
+    const risk=state.patrol_risk, advice=risk?.advisory;
+    if(risk?.enabled&&(risk.status==='failed'||matchesScope({instance:'instance-b',service:'orders'}))){
+      const riskLabels={waiting:'等待健康基线',monitoring:'持续观察',assessing:'正在核对变更',handed_off:'已给出建议，待工程师复核',incident:'已有告警，交给事故流程',retrying:'等待补充证据',failed:'研判进程已退出'};
+      body+='<div class="card"><div class="card-title"><h3>巡检发现 · 环境 B 订单</h3><span class="tiny muted">'+esc(riskLabels[risk.status]||risk.status)+'</span></div>'+
+        (advice?'<p>'+esc(advice.recommendation?.detail||'订单延迟已超过巡检阈值，研判结果等待复核。')+'</p>':'')+
+        '<div class="buttons"><button id="toggle-order-delay" type="button" class="small"'+(!risk.delay_active&&(!risk.baseline||risk.status==='failed')?' disabled':'')+'>'+(risk.delay_active?'结束模拟变慢':'模拟订单响应变慢')+'</button>'+
+        (advice?sessionButton(risk.source,advice.session_id,'研判的证据与建议',advice.report_item_id):'')+'</div></div>';
+    }
     const serviceCard='<div class="card"><div class="card-title"><h3>服务健康与巡检</h3><span class="tiny muted">'+(state.agent.status==='running'?'Agent 巡检运行中 · ':'')+'30 秒窗口</span></div><table class="service-table"><thead><tr><th>服务 / 环境</th><th>5xx</th><th>P95</th><th>状态</th><th>最近巡检</th></tr></thead><tbody>'+rows.map(row=>'<tr><td><button class="service-link" data-service-scope="'+esc(row.name)+'" data-instance-scope="'+esc(row.instance)+'">'+esc(row.name)+'</button><div class="instance-name">'+esc(instanceName(row.instance))+'</div></td><td>'+percent(row.metrics?.error_rate)+'</td><td>'+(row.metrics?.p95_ms==null?'—':Number(row.metrics.p95_ms).toFixed(0)+' ms')+'</td><td><div class="service-status">'+statusDot(row.health)+esc(labels[row.health]||row.health)+'</div></td><td>'+(row.checkpoint?'<div class="checkpoint-cell"><span class="tiny muted">'+time(row.checkpoint.checked_at)+'</span>'+sessionButton(row.source,row.checkpoint.session_id,'Item '+row.checkpoint.report_item_id,row.checkpoint.report_item_id)+'</div>':'<span class="tiny muted">尚未巡检</span>')+'</td></tr>').join('')+'</tbody></table></div>';
     const incidentList='<div class="card incident-list"><div class="card-title"><h3>事故与调查</h3><span class="tiny muted">'+all.length+' 起记录</span></div>'+(all.length?all.slice(0,8).map(incidentCard).join(''):'<div class="empty">尚无事故。服务发生异常后，监控告警会出现在这里。</div>')+'</div>';
     body+=active.length?incidentList+serviceCard:serviceCard+incidentList;
@@ -303,6 +313,9 @@
       }).join('')+'</div>';
     }
     body+='</div>';
+    if(state.agent.service?.release_worker_available===false&&state.agent.status==='running'){
+      body+='<div class="alert-banner">试投进程暂不可用，已排队的候选等待处理。正式版继续巡检。</div>';
+    }
     if(!(learning.batches||[]).length)body+='<div class="card empty">等待两端已经恢复并归档的事故经历。巡检会继续运行。</div>';
     body+=(learning.batches||[]).map((batch,index)=>{
       const evaluation=batch.evaluation;
@@ -313,6 +326,7 @@
         for(const [alias,entry] of Object.entries(batch.sources)){
           const incident=(state.incidents||[]).find(item=>item.instance===alias&&item.session_id===entry.session_id);
           card+=sessionButton(incident?.source,entry.session_id,instanceName(alias)+' · 初判会话',incident?.report_item_id);
+          if(entry.conversation_turn)card+='<span class="badge">已核对工程师纠正</span>';
         }
         card+='</div>';
       }
@@ -330,6 +344,14 @@
         const counts=arm=>{const rows=evaluation.cases.map(row=>row[arm]),valid=rows.filter(row=>row.valid_trace===true);return valid.filter(row=>row.passed).length+' / '+valid.length+'（不可评分 '+(rows.length-valid.length)+'）';};
         card+='<p class="learning-note">发布前基线 '+counts('baseline')+' → 候选 '+counts('candidate')+'。仅按可核对的执行轨迹统计。</p>';
       }
+      if(batch.trial){
+        const trial=batch.trial,route=['running','complete'].includes(trial.status)?trial.route:null;
+        const labels={queued:'等待试投',running:'正在试投',complete:'试投已结束',failed:'试投失败',interrupted:'试投已中断'};
+        const decisions={stopped:'候选已停投',paused:'保留当前比例',expanded:'扩大试投',trial:'试投中'};
+        card+='<p class="learning-note">'+esc(labels[trial.status]||trial.status)+
+          (route?' · '+esc(decisions[route.status]||route.status)+' · 候选 '+esc(route.candidate_bps/100)+'%':'')+'</p>'+
+          details('试投结果',trial,'trial-'+index);
+      }
       card+=(evaluation?.cases||[]).length?'<table class="eval-table"><thead><tr><th>用例</th><th>发布前基线</th><th>候选版</th></tr></thead><tbody>'+evaluation.cases.map(row=>'<tr><td>'+esc(({intermittent:'间歇失败',persistent:'持续失败','not-reproduced':'未复现'})[row.case]||row.case)+'</td><td>'+evaluationBadge(row.baseline)+'</td><td>'+evaluationBadge(row.candidate)+'</td></tr>').join('')+'</tbody></table>':'<p class="tiny muted">'+esc(batch.error||'这批经历保留现行方法。')+'</p>';
       return card+details('来源与逐题证据',batch,'batch-'+index)+'</div>';
     }).join('');
@@ -344,7 +366,13 @@
     body+='<div class="card" id="distributed-design-card"><div class="card-title"><h3>系统设计题：跨客户端与节点故障恢复</h3><span class="badge warn">拟议架构 · 非已部署平台</span></div><div class="design-flow"><div>Web / Desktop / CLI<br><small>同一任务、同一事件游标</small></div><span>→</span><div>控制平面<br><small>认证、单写者、命令队列</small></div><span>→</span><div>执行所有者<br><small>调度、租约、代次校验</small></div><span>→</span><div>模型与受控工具<br><small>操作 ID、幂等账本</small></div></div><table class="data-table"><thead><tr><th>失败场景</th><th>接续机制</th><th>验收重点</th></tr></thead><tbody><tr><td>客户端断线后重连</td><td>权威快照 + 持久事件游标</td><td>进度和回执连续，无重复副作用</td></tr><tr><td>两个客户端同时修改</td><td>统一命令排序与版本冲突检查</td><td>不静默覆盖；中断走独立通道</td></tr><tr><td>执行节点退出</td><td>租约到期后转移所有者代次</td><td>旧节点不能继续写，新节点恢复检查点</td></tr><tr><td>工具成功但回执丢失</td><td>按原操作 ID 查询外部结果</td><td>不能确认就待核实，不能盲目重试</td></tr></tbody></table><p class="learning-note">完整设计还包括租户隔离、并发与模型预算、超时熔断、优雅退出，以及任务、会话、命令和操作的关联追踪。这些需要独立生产实现与验收。</p></div>';
     setContent('design-content',body);
   }
-  function renderBusiness(){if(!state)return;renderOverview();renderMetrics();renderLogs();renderChanges();renderMemory();renderDiagnostic();renderLearning();renderDesign();renderRecoveryControls();}
+  function renderKnowledge(){
+    const knowledge=state.knowledge;
+    $('team-knowledge').hidden=!knowledge?.enabled;
+    if(!knowledge?.enabled)return;
+    setContent('knowledge-manuals',(knowledge.manuals||[]).map(manual=>'<p><strong>'+esc(manual.title)+'</strong> · '+esc(instanceName(manual.instance))+' / '+esc(manual.service)+'</p>').join('')||'<p>还没有团队手册。</p>');
+  }
+  function renderBusiness(){if(!state)return;renderOverview();renderMetrics();renderLogs();renderChanges();renderMemory();renderKnowledge();renderDiagnostic();renderLearning();renderDesign();renderRecoveryControls();}
   function verified(number){return (state.checks||[]).some(check=>check.stage>=number&&check.verified);}
   function renderPractice(){const agent=state.agent;$('agent-status').innerHTML=badge(agent.status);$('agent-note').textContent=agent.implementation_error||((agent.code_changed&&agent.running_sha256)?'代码已更新，应用后进入新的运行，已有记录保留。':'两套业务环境独立运行。');$('code-path').textContent=implementationLabel(agent.implementation)+' · '+short(agent.code_sha256);$('workspace').textContent='本地运行工作区';$('start').disabled=['running','starting'].includes(agent.status);$('stop').disabled=!['running','starting'].includes(agent.status);$('check').disabled=(state.checks||[]).some(check=>check.status==='running');setContent('stages',(agent.stages||[]).map(item=>'<button class="step '+(item.number===stage?'active':'')+'" data-stage="'+item.number+'"><div class="row"><span>'+item.number+' · '+esc(item.title)+'</span>'+badge(verified(item.number)?'passed':item.implemented?'unchecked':'unimplemented')+'</div></button>').join(''));$('guide-text').textContent=observations[stage-1];const checks=(state.checks||[]).filter(check=>check.stage===stage).slice(-3).reverse();setContent('checks',checks.length?checks.map(check=>'<div class="check-record"><div class="row">'+badge(check.status)+'<span class="tiny muted">'+time(check.finished_at||check.started_at)+' · '+short(check.implementation_sha256)+'</span></div><pre>'+esc(check.log||(check.evidence?pretty(check.evidence):'正在运行检查…'))+'</pre></div>').join(''):'<p class="empty">检查后，这里会保留实际运行结果。</p>');setContent('events',(state.events||[]).slice(0,8).map(event=>'<div class="event"><time>'+time(event.time)+'</time><span>'+esc(event.message)+'</span></div>').join('')||'<p class="empty">等待运行事件。</p>');}
   function chatAvailable(){return !!(state?.chat?.available??(state?.agent?.status==='running'&&state?.agent?.active_stage>=1));}
@@ -372,6 +400,12 @@
     $('chat-model').textContent=mode==='offline'?'离线演示 · 脚本模型':((conversation?.model||state.chat?.model)?'实时模型 · '+(conversation?.model||state.chat.model):'实时模型');
     $('chat-question').disabled=!available||running||modeMismatch;
     $('chat-send').disabled=!available||running||modeMismatch||!$('chat-question').value.trim();
+    $('chat-correct').hidden=!context().incident_id||!(chatData?.messages||[]).some(message=>message.role==='assistant'&&message.content);
+    $('chat-correct').disabled=$('chat-send').disabled;
+    const latestTurn=chatData?.conversation?.id===conversationId?chatData.conversation.turns?.at(-1):null;
+    const receipt=$('correction-receipt');
+    receipt.hidden=!latestTurn?.correction_status;
+    receipt.textContent=latestTurn?.correction_status==='recorded'?'已登记纠正。完成恢复验证后，学习任务会核对这笔输入。':'本次未取得足够的同事故证据，暂不进入学习。';
     $('new-chat').disabled=!available||chatBusy;$('conversation-select').disabled=chatBusy;
     $('composer-hint').textContent=!available?(state.chat?.reason||'接入 Agent 后即可开始调查'):modeMismatch?'当前对话来自另一种模型模式，请新建对话。':running?'正在查询现场与整理证据…':'Enter 发送 · Shift + Enter 换行';
     const scope=context();$('chat-context').textContent='当前现场 · '+(names[page]?.[0]||'概览')+' / '+(scope.instance?instanceName(scope.instance)+' / ':'')+(scope.service||'全部服务');
@@ -497,7 +531,7 @@
   function renderChat(){if(!chatData)return;const signature=JSON.stringify([chatData.messages,chatData.threads,chatData.jobs]);if(signature!==chatSignature){const body=$('chat-body'),atBottom=body.scrollHeight-body.scrollTop-body.clientHeight<90;chatSignature=signature;setContent('chat-messages',(chatData.messages||[]).map(messageHtml).join(''));const threads=chatData.threads||[];$('thread-area').hidden=!threads.length;setContent('thread-grid',threads.map(thread=>'<article class="thread-card"><div class="row"><h4>'+esc(investigatorName(thread))+'</h4>'+badge(thread.status)+'</div><p>'+esc(instanceName(thread.instance))+(thread.service?' / '+esc(thread.service):'')+'</p>'+(thread.summary?'<p>'+esc(thread.summary)+'</p>':'')+(thread.source&&thread.session_id?'<div class="buttons" style="margin-top:6px">'+sessionButton(thread.source,thread.session_id,'调查证据',thread.report_item_id)+'</div>':'')+'</article>').join(''));const latestJob=[...(chatData.jobs||[])].sort((a,b)=>(a.started_at||0)-(b.started_at||0)).at(-1);const failed=latestJob&&['failed','interrupted'].includes(latestJob.status)&&!chatIsRunning()?[latestJob]:[];$('chat-job-error').innerHTML=failed.map(jobFailureHtml).join('');if(atBottom)body.scrollTop=body.scrollHeight;}renderChatStatus();}
   async function refreshChat(){if(!conversationId||chatLoading)return;chatLoading=true;const id=conversationId;try{const data=await api('/api/chat?conversation='+encodeURIComponent(id));if(id===conversationId){chatData=data;renderChat();}}catch(error){if(id===conversationId)$('chat-job-error').innerHTML='<div class="chat-error">'+esc(error.message)+'</div>';}finally{chatLoading=false;}}
   async function newConversation(){const result=await api('/api/actions',{action:'chat_new'});const createdId=result.conversation?.id||result.conversation_id||result.id;conversationId=createdId;pendingConversationId=createdId;if(!createdId)throw new Error('未取得新对话记录');chatData={conversation:result.conversation||{id:conversationId},messages:[],threads:[],jobs:[]};chatSignature='';rememberConversation();setContent('chat-messages','');setContent('thread-grid','');$('thread-area').hidden=true;$('chat-job-error').innerHTML='';await refresh();return createdId;}
-  async function sendQuestion(question){question=String(question||'').trim();if(!question||chatBusy||!chatAvailable()||chatIsRunning())return;const taskContext=context();chatBusy=true;renderChatStatus();try{const targetConversation=conversationId||await newConversation();await api('/api/actions',{action:'chat_send',conversation:targetConversation,question,context:taskContext});$('chat-question').value='';await refresh();await refreshChat();$('chat-body').scrollTop=$('chat-body').scrollHeight;}catch(error){$('chat-job-error').innerHTML='<div class="chat-error">'+esc(error.message)+'</div>';toast(error.message);}finally{chatBusy=false;renderChatStatus();}}
+  async function sendQuestion(question,correction=false){question=String(question||'').trim();if(!question||chatBusy||!chatAvailable()||chatIsRunning())return;const taskContext=context();chatBusy=true;renderChatStatus();try{const targetConversation=conversationId||await newConversation();await api('/api/actions',{action:'chat_send',conversation:targetConversation,question,context:taskContext,correction});$('chat-question').value='';await refresh();await refreshChat();$('chat-body').scrollTop=$('chat-body').scrollHeight;}catch(error){$('chat-job-error').innerHTML='<div class="chat-error">'+esc(error.message)+'</div>';toast(error.message);}finally{chatBusy=false;renderChatStatus();}}
   async function refresh(){if(refreshing)return;refreshing=true;try{state=await api('/api/state');$('connection').textContent='更新 '+time(state.time);$('live-indicator').innerHTML='<span class="dot good"></span>&nbsp; 现场更新';$('connection-error').style.display='none';renderBusiness();renderPractice();syncConversations();renderChatStatus();await refreshChat();}catch(error){$('connection').textContent='连接中断';$('live-indicator').textContent='连接中断';$('connection-error').textContent='暂时无法取得现场数据 · '+error.message;$('connection-error').style.display='block';}finally{refreshing=false;}}
   async function openSession(source,id,item){try{const result=await api('/api/session?source='+encodeURIComponent(source)+'&session='+encodeURIComponent(id)+(item?'&item='+encodeURIComponent(item):''));$('evidence-title').textContent='执行证据 · '+short(result.session.id);$('evidence-content').innerHTML=(result.has_earlier_messages?'<p class="tiny muted">显示报告附近的最近 500 条记录。</p>':'')+result.messages.map(message=>'<div class="modal-message"><div class="mono">'+esc(message.role)+' · Item '+esc(message.id)+(message.tool_name?' · '+esc(message.tool_name):'')+'</div>'+(message.tool_calls?.length?'<pre>'+esc(pretty(message.tool_calls))+'</pre>':'')+'<pre>'+esc(message.content||'')+'</pre></div>').join('');if(!$('evidence-dialog').open)$('evidence-dialog').showModal();}catch(error){toast(error.message);}}
   function openPractice(){if(!$('practice-drawer').open)$('practice-drawer').showModal();}
@@ -518,6 +552,17 @@
   $('new-chat').onclick=async()=>{if(chatBusy)return;chatBusy=true;renderChatStatus();try{await newConversation();$('chat-question').focus();}catch(error){toast(error.message);}finally{chatBusy=false;renderChatStatus();}};
   $('conversation-select').onchange=async()=>{if(chatBusy)return;pendingConversationId=null;conversationId=$('conversation-select').value||null;rememberConversation();chatData=null;chatSignature='';setContent('chat-messages','');$('thread-area').hidden=true;$('chat-job-error').innerHTML='';renderChatStatus();await refreshChat();};
   $('chat-form').onsubmit=event=>{event.preventDefault();return sendQuestion($('chat-question').value);};$('chat-question').oninput=renderChatStatus;$('chat-question').onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendQuestion($('chat-question').value);}};
+  $('chat-correct').onclick=()=>sendQuestion($('chat-question').value,true);
+  $('overview-content').addEventListener('click',event=>{
+    if(event.target.closest('#toggle-order-delay'))action({action:'patrol_risk_delay',enabled:!state.patrol_risk.delay_active});
+  });
+  $('publish-manual').onsubmit=async event=>{
+    event.preventDefault();
+    const instance=$('instance-filter').value, service=$('service-filter').value;
+    if(!instance||!service){toast('先选择手册适用的环境和服务。');return;}
+    const form=event.currentTarget,manual=Object.fromEntries(new FormData(form));
+    if(await action({action:'knowledge_publish_manual',instance,service,...manual}))form.reset();
+  };
   for(const id of ['practice-drawer','evidence-dialog','recovery-dialog'])$(id).addEventListener('click',event=>{if(event.target===$(id)){const box=$(id).getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)$(id).close();}});
   refresh();setInterval(refresh,1800);
 </script>

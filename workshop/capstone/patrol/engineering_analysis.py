@@ -42,7 +42,7 @@ def assess(source):
         raise ValueError("The branch conclusion differs from its recorded probes")
     initial_statuses = [probe["http_status"] for probe in initial["probes"]]
     recommend = len(initial_statuses) == 1 and initial_statuses[0] >= 500
-    return {
+    analysis = {
         "instance": source["instance"], **scope,
         "source_session_id": record["session_id"], "source_report_item_id": record["report_item_id"],
         "source_skill_sha256": record["skill_sha256"],
@@ -60,6 +60,12 @@ def assess(source):
             "scope": "只修订通用调查方法，恢复仍须审批并由后续独立巡检验证。",
         },
     }
+    if "conversation_turn" in source:
+        from conversation_feedback import read_turn
+
+        analysis["engineer_turn"] = read_turn(worker.parent.parent, source["instance"],
+                                             source["conversation_turn"], record, branch)
+    return analysis
 
 
 def guidance_for(sources):

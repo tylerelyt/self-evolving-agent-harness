@@ -834,6 +834,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Run continuous On-call service or a controlled two-round rehearsal")
     parser.add_argument("--out", type=Path, required=True, help="New directory for the complete run")
     parser.add_argument("--serve", action="store_true", help="Keep both On-call instances running for external incidents")
+    parser.add_argument("--guarded-rollout", action="store_true",
+                        help="Run eligible candidates in a separate local scripted trial")
     parser.add_argument("--live", action="store_true", help="Use the configured GLM model endpoint")
     parser.add_argument("--gepa", action="store_true", help="Run the optional Lesson 20 offline GEPA comparison")
     parser.add_argument("--enterprise", action="store_true", help="Capture and score multi-service incident snapshots")
@@ -846,6 +848,8 @@ def main(argv=None):
     parser.add_argument("--verify-closed-loop", action="store_true",
                         help="Fail unless publication and later adoption used every selected implementation hook")
     args = parser.parse_args(argv)
+    if args.guarded_rollout and (not args.serve or args.live):
+        parser.error("--guarded-rollout requires --serve with the local scripted model")
     if args.serve:
         if any((args.gepa, args.enterprise, args.langfuse, args.openviking, args.rehearse_rollback,
                 args.stage_check, args.verify_closed_loop)):
@@ -855,7 +859,8 @@ def main(argv=None):
         from oncall_service import serve
 
         ensure_loopback_no_proxy()
-        serve(args.out.resolve(), args.live, (args.implementation or REFERENCE).resolve())
+        serve(args.out.resolve(), args.live, (args.implementation or REFERENCE).resolve(),
+              guarded_rollout=args.guarded_rollout)
         return
     if args.openviking:
         from openviking_handoff import check_openviking

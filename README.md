@@ -60,6 +60,8 @@ evidence: .../report.json
 
 [持续值守与故障注入](workshop/capstone/RUNNING.md#双实例持续值守) · [生产扩展](workshop/capstone/PRODUCTION-DESIGN.md) · [参与开发](CONTRIBUTING.md)。长期服务与有界演练使用不同入口。
 
+[工作台进阶验证](workshop/capstone/RUNNING.md#在同一工作台观察运行和学习)涵盖告警前研判、人工纠正、团队手册、逐笔授权、进程接续和灰度停投。
+
 ## 运行说明
 
 [命令、在线模型与证据](workshop/capstone/RUNNING.md) · [平台条件](COURSE_MAP.md) · [MIT](LICENSE)

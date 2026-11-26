@@ -236,6 +236,8 @@ def check_adoption(root, state, completed):
 
 
 def select_batch(root, state, completed):
+    from conversation_feedback import matching_turn
+
     processed = set(state["processed_sessions"])
     selected = {}
     for entry in completed:
@@ -247,11 +249,15 @@ def select_batch(root, state, completed):
                                        incident_id=record["incident_id"], skill_sha256=record["skill_sha256"])
         except (OSError, ValueError, KeyError):
             continue
-        selected[alias] = {"archive": str(archive), "session_id": record["session_id"]}
+        source = {"archive": str(archive), "session_id": record["session_id"]}
+        turn = matching_turn(root, entry)
+        if turn is not None:
+            source["conversation_turn"] = turn
+        selected[alias] = source
     return selected if set(selected) == set(ALIASES) else None
 
 
-def learn_once(root, live, module, options):
+def learn_once(root, live, module, options, *, guarded_rollout=False):
     """Serialize publication decisions and reload state committed by operator jobs."""
     from fleet_eval import evaluate
     from skillclaw_evolve import evolve
@@ -280,14 +286,34 @@ def learn_once(root, live, module, options):
                 baseline = root / "formal" / "versions" / state["active_sha256"] / ONCALL_SKILL / "SKILL.md"
                 result = {"sources": batch, "baseline_sha256": state["active_sha256"], "status": "keep"}
                 try:
+                    if guarded_rollout:
+                        from rollout_candidate import scorer_digest
+
+                        frozen_scorer = scorer_digest()
                     records = {(entry["instance"], entry["record"]["session_id"]): entry["record"]
                                for entry in completed}
                     analysis_sources = []
                     for alias, entry in batch.items():
                         record = records[alias, entry["session_id"]]
                         worker = root / "patrols" / alias
-                        analysis_sources.append({"instance": alias, "worker": worker, "record": record,
-                                                 "branch_path": worker / "pages" / record["incident_id"] / "investigation.json"})
+                        source = {"instance": alias, "worker": worker, "record": record,
+                                  "branch_path": worker / "pages" / record["incident_id"] / "investigation.json"}
+                        if "conversation_turn" in entry:
+                            source["conversation_turn"] = entry["conversation_turn"]
+                        analysis_sources.append(source)
+                    if guarded_rollout or any("conversation_turn" in entry for entry in batch.values()):
+                        feedback = {
+                            source["instance"]: {
+                                "incident_id": source["record"]["incident_id"],
+                                "session_id": source["record"]["session_id"],
+                                "skill_sha256": source["record"]["skill_sha256"],
+                                "report_item_id": source["record"]["report_item_id"],
+                                "recovered_inspection_id": source["record"]["recovered_inspection_id"],
+                                **batch[source["instance"]],
+                            }
+                            for source in analysis_sources
+                        }
+                        write_json(work / "feedback.json", feedback)
                     analysis = build_analysis(work, analysis_sources)
                     result["engineering_analysis"] = analysis
                     candidate, evolution = evolve(work / "staging", baseline,
@@ -295,10 +321,27 @@ def learn_once(root, live, module, options):
                                                   options if live else None, engineering_analysis=analysis)
                     result["evolution"] = evolution
                     if candidate is not None:
-                        evaluation = evaluate(work / "evaluation", baseline, candidate, options,
-                                              release_policy=module.release_policy)
+                        if guarded_rollout:
+                            from rollout_candidate import evaluate_staged
+                            from rollout_dispatch import queue_release
+
+                            packet = evaluate_staged(
+                                work, baseline, candidate, evolution, options,
+                                scorer_sha256=frozen_scorer, development_evidence=work / "feedback.json",
+                            )
+                            evaluation = packet["evaluation"]
+                        else:
+                            evaluation = evaluate(work / "evaluation", baseline, candidate, options,
+                                                  release_policy=module.release_policy)
                         result["evaluation"] = evaluation
-                        if evaluation["passed"]:
+                        if guarded_rollout:
+                            if evaluation["passed"] and module.release_policy(
+                                    evaluation["cases"], evaluation["baseline_sha256"], evaluation["candidate_sha256"]):
+                                result["trial_job"] = queue_release(root, key, packet)
+                                result["status"] = "queued_for_trial"
+                            else:
+                                result["status"] = "rejected"
+                        elif evaluation["passed"]:
                             digest = evaluation["candidate_sha256"]
                             try:
                                 result["release"] = publish(root, candidate, digest, state=state)
@@ -336,14 +379,14 @@ def learn_once(root, live, module, options):
                 raise
 
 
-def learn(root, live, implementation=None):
+def learn(root, live, implementation=None, *, guarded_rollout=False):
     module = load_implementation(implementation or HERE / "self_improvement_agent.py")
     with model_connection(not live) as url:
         options = {"base_url": url, "api_key": os.environ["GLM_API_KEY"] if live else "local-fixture",
                    "model": os.environ.get("GLM_MODEL", "glm-5.2") if live else "patrol-fixture"}
         while True:
             try:
-                learn_once(root, live, module, options)
+                learn_once(root, live, module, options, guarded_rollout=guarded_rollout)
             except RuntimeError as exc:
                 if str(exc) != "This state is already in use by a patrol runtime command":
                     raise
@@ -352,7 +395,8 @@ def learn(root, live, implementation=None):
             time.sleep(2)
 
 
-def serve(root, live, implementation, *, environment_states=None, oncall=True, learning=True):
+def serve(root, live, implementation, *, environment_states=None, oncall=True, learning=True,
+          guarded_rollout=False):
     ensure_loopback_no_proxy()
     root = Path(root).resolve()
     implementation = Path(implementation).resolve()
@@ -367,6 +411,8 @@ def serve(root, live, implementation, *, environment_states=None, oncall=True, l
     else:
         environment_states = {alias: root / "environments" / alias for alias in ALIASES}
     learning_enabled = learning and oncall
+    if guarded_rollout and (live or not learning_enabled):
+        raise ValueError("Guarded rollout requires the learner and local scripted model")
     root.mkdir(parents=True, exist_ok=False)
     (root / "learning").mkdir()
     status = {"status": "starting", "mode": "live" if live else "local-script-model", "root": str(root),
@@ -417,6 +463,19 @@ def serve(root, live, implementation, *, environment_states=None, oncall=True, l
                 workers[alias] = start_process(stack, command, worker / "patrol.log")
             command = [sys.executable, "-B", str(Path(__file__).resolve()), "--out", str(root), "--learn-worker",
                        "--implementation", str(implementation)]
+            release_worker = None
+            release_restarts = 0
+            if guarded_rollout:
+                rollout = root / "rollout"
+                rollout.mkdir()
+                release_command = [sys.executable, "-B", str(HERE / "rollout_dispatch.py"),
+                                   "--service-root", str(root)]
+                release_log = rollout / "worker.log"
+                release_worker = start_process(stack, release_command, release_log)
+                command.append("--guarded-rollout")
+                status["release_worker_pid"] = release_worker.pid
+                status["release_worker_restarts"] = release_restarts
+                status["rollout_runs"] = "rollout/runs"
             if live:
                 command.append("--live")
             learner = start_process(stack, command, root / "learning" / "worker.log") if learning_enabled else None
@@ -434,6 +493,12 @@ def serve(root, live, implementation, *, environment_states=None, oncall=True, l
                     learner = start_process(stack, command, root / "learning" / "worker.log")
                     status.update(learner_pid=learner.pid, learner_restarts=restarts)
                 status.update(learning_available=learner is not None and learner.poll() is None, updated_at=time.time())
+                if release_worker is not None:
+                    if release_worker.poll() is not None and release_restarts < 3:
+                        release_restarts += 1
+                        release_worker = start_process(stack, release_command, release_log)
+                        status.update(release_worker_pid=release_worker.pid, release_worker_restarts=release_restarts)
+                    status["release_worker_available"] = release_worker.poll() is None
                 write_json(status_path, status)
                 time.sleep(1)
     except (KeyboardInterrupt, SystemExit):
@@ -456,18 +521,23 @@ def main():
     parser.add_argument("--patrol-only", action="store_true", help="Run scheduled inspections before enabling On-call handling")
     parser.add_argument("--no-learning", action="store_true", help="Run On-call workers without the background learner")
     parser.add_argument("--learn-worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--guarded-rollout", action="store_true",
+                        help="Run eligible candidates in a separate local scripted trial")
     args = parser.parse_args()
     ensure_loopback_no_proxy()
     if (args.environment_a is None) != (args.environment_b is None):
         parser.error("--environment-a and --environment-b must be provided together")
+    if args.guarded_rollout and args.live:
+        parser.error("--guarded-rollout uses the local scripted model")
     if args.learn_worker:
-        learn(args.out.resolve(), args.live, args.implementation.resolve())
+        learn(args.out.resolve(), args.live, args.implementation.resolve(), guarded_rollout=args.guarded_rollout)
     else:
         environments = None if args.environment_a is None else {
             "instance-a": args.environment_a, "instance-b": args.environment_b,
         }
         serve(args.out.resolve(), args.live, args.implementation.resolve(), environment_states=environments,
-              oncall=not args.patrol_only, learning=not args.no_learning)
+              oncall=not args.patrol_only, learning=not args.no_learning,
+              guarded_rollout=args.guarded_rollout)
 
 
 if __name__ == "__main__":

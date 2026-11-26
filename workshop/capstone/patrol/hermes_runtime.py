@@ -30,6 +30,7 @@ TOOL_DESCRIPTIONS = {
     "oncall_probe": "Make one HTTP request to the assigned lab service after an On-call steer.",
     "followup_probe": "Make one read-only HTTP probe of the assigned service in this investigation branch.",
     "search_inspections": "Find the latest patrol records for the same service, environment and region.",
+    "patrol_risk_evidence": "Read recorded patrol windows and recent changes for the assigned service and environment.",
     "memory_lookup": "Look up the assigned peer incident's historical fact, with its source Session and Item.",
     "diagnostic_lookup": "Send one read-only HTTP request to the assigned service's diagnostic route.",
     "recovery_windows": "Read the recorded recovery windows and the clearance time for this assigned incident.",

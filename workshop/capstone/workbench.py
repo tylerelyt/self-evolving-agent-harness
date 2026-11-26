@@ -42,10 +42,16 @@ def file_hash(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 class Workbench:
-    def __init__(self, root, implementation_file, *, live=False):
+    def __init__(self, root, implementation_file, *, live=False, patrol_risk_demo=False,
+                 require_cli_approval=False, guarded_rollout=False):
         self.root = Path(root).resolve()
         self.implementation_file = Path(implementation_file).resolve()
         self.live = live
+        self.require_cli_approval = require_cli_approval
+        self.guarded_rollout = guarded_rollout
+        self.patrol_risk_demo = patrol_risk_demo
+        self.patrol_risk_state = None
+        self.patrol_risk_worker = None
         self.lock = threading.RLock()
         self.environments = {}
         self.agent = None
@@ -93,6 +99,14 @@ class Workbench:
                     if self.environments[alias].poll() is not None or time.monotonic() >= deadline:
                         raise RuntimeError(f"{alias} did not start its HTTP environment")
                     time.sleep(.1)
+            if self.patrol_risk_demo:
+                self.patrol_risk_state = self.root / "patrol-risk" / uuid4().hex
+                command = [sys.executable, "-B", str(HERE / "patrol_risk_demo.py"),
+                           "--state", str(self.patrol_risk_state),
+                           "--environment-state", str(self.root / "environments/instance-b")]
+                if not self.live:
+                    command.append("--offline")
+                self.patrol_risk_worker = self.spawn(command, self.patrol_risk_state.parent / "worker.log")
             self.event("environment_ready", "两套服务环境已就绪，Agent 等待接入")
             return self
         except BaseException:
@@ -125,6 +139,7 @@ class Workbench:
                 self.stop(process)
             self.stop(self.check_process)
             self.stop(self.agent)
+            self.stop(self.patrol_risk_worker)
             for process in self.environments.values():
                 self.stop(process)
             self.environments.clear()
@@ -287,6 +302,8 @@ class Workbench:
             command.append("--patrol-only")
         elif stage < 4:
             command.append("--no-learning")
+        if self.guarded_rollout:
+            command.append("--guarded-rollout")
         if self.live:
             command.append("--live")
         self.agent = self.spawn(command, self.root / "runs" / f"{run_id}.log")
@@ -437,6 +454,11 @@ class Workbench:
         if incident is not None and (not isinstance(incident, str) or not re.fullmatch(
                 r"lab-(orders|payments|inventory|notifications)-[0-9a-f]{12}", incident)):
             raise ValueError("未知的事故编号。")
+        correction = body.get("correction", False)
+        if not isinstance(correction, bool):
+            raise ValueError("纠正标记必须为布尔值。")
+        if correction and not all(context.get(key) for key in ("instance", "service", "incident_id")):
+            raise ValueError("请在事故详情里提交排查纠正。")
         self.refresh_jobs()
         if any(job["kind"] == "chat" and job.get("conversation") == identifier
                and job["status"] == "running" for job in self.record["jobs"]):
@@ -451,6 +473,8 @@ class Workbench:
                    "--context-json", json.dumps(context, ensure_ascii=False)]
         if not self.live:
             command.append("--offline")
+        if correction:
+            command.append("--correction")
         return self.add_job("chat", job_id, command, directory / "jobs" / f"{job_id}.log",
                             conversation=identifier, question=question.strip(), context=context)
 
@@ -696,16 +720,31 @@ class Workbench:
         if request is None:
             return None
         execution = optional_json(directory / "execution.json")
+        approval = optional_json(directory / "approval.json")
+        task = None
+        if approval and not execution:
+            from recovery_resume import recovery_progress
+
+            task = recovery_progress(self.root, request)
+            execution = (task or {}).get("receipt")
         runtime_state = None
         database = self.root / "recovery" / "incidents.sqlite3"
         if database.is_file():
             with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT state FROM incidents WHERE id=?", (incident_id,)).fetchone()
                 runtime_state = row[0] if row else None
-        return {**request, "approval": optional_json(directory / "approval.json"), "execution": execution,
+        status = "awaiting_approval"
+        if runtime_state == "CLOSED":
+            status = "recovered"
+        elif execution:
+            status = "verifying"
+        elif task and task.get("intent"):
+            status = "pending_reconciliation"
+        elif approval:
+            status = "approved"
+        return {**request, "approval": approval, "execution": execution, "task": task,
                 "verification": optional_json(directory / "verification.json") or optional_json(directory / "verification-progress.json", {"windows": []}),
-                "runtime_state": runtime_state,
-                "status": "recovered" if runtime_state == "CLOSED" else "verifying" if execution else "approved" if optional_json(directory / "approval.json") else "awaiting_approval"}
+                "runtime_state": runtime_state, "status": status}
 
     def sync_recovery_verification(self, source, worker, record):
         """Mirror the patrol's persisted post-execution windows into its action ledger."""
@@ -799,9 +838,8 @@ class Workbench:
         return self.recovery_snapshot(incident_id)
 
     def approve_recovery(self, body, request_context=None):
-        from environment import _append_change, change_lock
-        from fleet import clear_lab_fault
         from incident_runtime import IncidentRuntime
+        from recovery_resume import execution_intent, execute_recovery
 
         if body.get("confirmed") is not True:
             raise ValueError("需要明确批准本次具体恢复请求，才能执行本地恢复。")
@@ -809,7 +847,9 @@ class Workbench:
         if request is None or any(body.get(key) != request[key] for key in (
                 "source", "incident_id", "operation", "scope", "environment_id")):
             raise ValueError("批准与请求的事故、环境、范围或操作不匹配。")
-        evidence = self.recovery_evidence(request["source"], request["incident_id"], require_fault=not bool(request["execution"]))
+        started = execution_intent(self.root, request)
+        evidence = self.recovery_evidence(request["source"], request["incident_id"],
+                                          require_fault=not (request["execution"] or started))
         if any(evidence[key] != request[key] for key in ("scope", "session_id", "report_item_id", "report_sha256", "page_sha256")):
             raise ValueError("调查报告已改变，请重新核对恢复请求。")
         if request["execution"]:
@@ -818,31 +858,19 @@ class Workbench:
         runtime = IncidentRuntime(self.root / "recovery" / "incidents.sqlite3")
         approval = request["approval"]
         if approval is None:
-            approval = {"actor": "local-workbench-user", "source": "local_workbench_http" if request_context else "local_workbench_api",
+            from_cli = (request_context or {}).get("transport") == "local_cli_approval"
+            source = "local_cli_approval" if from_cli else "local_workbench_http" if request_context else "local_workbench_api"
+            approval = {"actor": "local-cli-operator" if from_cli else "local-workbench-user", "source": source,
                         "identity_verified": False, "confirmed": True, "confirmed_at": time.time(),
                         "operation": request["operation"], "incident_id": request["incident_id"], "scope": request["scope"],
                         "request_context": request_context or {"transport": "local_api"}}
             runtime.approve(request["incident_id"], request["operation"], request["scope"], approval["actor"])
             write_json(directory / "approval.json", approval)
 
-        def apply():
-            environment = self.root / "environments" / request["instance"]
-            flag = environment / f"{request['service']}.fault"
-            with change_lock(environment):
-                before = "off"
-                if flag.is_file():
-                    marker = flag.stat()
-                    if {"inode": marker.st_ino, "mtime_ns": marker.st_mtime_ns} != request["fault_generation"]:
-                        raise ValueError("故障已被重新注入，本次批准不能清除另一代故障。")
-                    before = "intermittent" if flag.read_text(encoding="utf-8") == "intermittent" else "on"
-                effect = clear_lab_fault(environment, request["service"], request["environment_id"])
-                if not effect["already_clear"]:
-                    _append_change(environment, {"type": "fault_changed", "environment_id": request["environment_id"],
-                        "service": request["service"], "actor": approval["actor"], "before": before, "after": "off",
-                        "summary": "本机明确批准后执行实验恢复", "operation": request["operation"], "incident_id": request["incident_id"]})
-                return effect
-
-        receipt = runtime.execute(request["incident_id"], request["operation"], request["scope"], apply=apply)
+        result = execute_recovery(self.root, request, approval)
+        receipt = result["receipt"]
+        if receipt is None:
+            return self.recovery_snapshot(request["incident_id"])
         write_json(directory / "execution.json", receipt)
         self.event("recovery_executed", "已批准并执行本地恢复，等待后续巡检验证", incident_id=request["incident_id"],
                    operation=request["operation"], scope=request["scope"], approval=approval, execution=receipt)
@@ -851,6 +879,22 @@ class Workbench:
     def action(self, body, *, request_context=None):
         with self.lock:
             action = body.get("action")
+            if action == "patrol_risk_delay":
+                from environment import set_demo_delay
+
+                state = self.patrol_risk_snapshot()
+                delay = body.get("enabled")
+                if not state.get("enabled") or not isinstance(delay, bool):
+                    raise ValueError("订单延迟演练未启用。")
+                if delay and (state.get("status") == "failed" or not state.get("baseline")):
+                    raise ValueError("等待订单服务完成健康巡检。")
+                set_demo_delay(self.root / "environments/instance-b", "orders", delay)
+                return self.patrol_risk_snapshot()
+            if action == "knowledge_publish_manual":
+                from workbench_knowledge import publish_manual
+
+                return publish_manual(self.root, body.get("instance"), body.get("service"), body.get("title"),
+                                      body.get("content"), body.get("source"))
             if action in ("agent_start", "restart"):
                 if action == "restart":
                     self.stop(self.agent)
@@ -861,7 +905,15 @@ class Workbench:
                 return {"status": "stopped"}
             if action in ("recover", "recovery_request") or action == "fault" and body.get("mode") == "off":
                 return self.request_recovery(body)
+            if isinstance(action, str) and action.startswith("recovery_cli_"):
+                from recovery_cli import dispatch
+
+                if not self.require_cli_approval:
+                    raise ValueError("Start the workbench with --require-cli-approval to use CLI authorization.")
+                return dispatch(self, body, request_context)
             if action == "recovery_approve":
+                if self.require_cli_approval:
+                    raise ValueError("本次运行要求通过 CLI 逐笔授权。")
                 return self.approve_recovery(body, request_context)
             if action == "fault":
                 alias, service = body.get("instance"), body.get("service")
@@ -909,6 +961,8 @@ class Workbench:
             sources[f"chat:{database.parent.parent.name}"] = database.parent.parent
         for database in (self.root / "chat").glob("*/threads/*/hermes/state.db"):
             sources[f"chat-thread:{database.parents[3].name}/{database.parent.parent.name}"] = database.parent.parent
+        for database in (self.root / "patrol-risk").glob("*/hermes/state.db"):
+            sources[f"patrol-risk:{database.parent.parent.name}"] = database.parent.parent
         for prefix, pattern in (("evolution/diagnostic-memory", "*/*/*/*/hermes/state.db"),
                                 ("rollbacks", "*/verification/*/*/hermes/state.db"),
                                 ("rollbacks", "*/behavior-replay/*/*/*/hermes/state.db")):
@@ -1095,7 +1149,17 @@ class Workbench:
         batches = []
         for path in sorted((root / "learning/batches").glob("*/attempt-*/result.json"),
                            key=lambda item: item.stat().st_mtime, reverse=True)[:12]:
-            batches.append({"path": path.relative_to(root).as_posix(), **optional_json(path, {})})
+            batch = {"path": path.relative_to(root).as_posix(), **optional_json(path, {})}
+            queue_item = batch.get("trial_job")
+            match = re.fullmatch(r"rollout/queue/([0-9a-f]{16})\.json", queue_item) if isinstance(queue_item, str) else None
+            if match:
+                job_id = match[1]
+                trial = root / "rollout" / "runs" / job_id
+                batch["trial"] = {
+                    **optional_json(trial / "status.json", {"status": "queued"}),
+                    "route": optional_json(trial / "route.json"),
+                }
+            batches.append(batch)
         versions = []
         for path in sorted((root / "formal/versions").glob(f"*/{ONCALL_SKILL}/SKILL.md")):
             versions.append({"sha256": path.parent.parent.name, "content": path.read_text(encoding="utf-8")})
@@ -1108,7 +1172,21 @@ class Workbench:
                                                 fromfile="previous/SKILL.md", tofile="approved/SKILL.md"))
         return {**state, "batches": batches, "versions": versions, "diff": diff}
 
+    def patrol_risk_snapshot(self):
+        if self.patrol_risk_state is None:
+            return {"enabled": False}
+        from environment import demo_delay_enabled
+
+        state = optional_json(self.patrol_risk_state / "status.json", {"status": "waiting"})
+        if self.patrol_risk_worker.poll() is not None:
+            state = {**state, "status": "failed"}
+        environment = self.root / "environments/instance-b"
+        return {**state, "enabled": True, "delay_active": demo_delay_enabled(environment, "orders"),
+                "source": f"patrol-risk:{self.patrol_risk_state.name}"}
+
     def snapshot(self):
+        from workbench_knowledge import snapshot as knowledge_snapshot
+
         with self.lock:
             self.refresh_check()
             self.refresh_jobs()
@@ -1158,10 +1236,12 @@ class Workbench:
                               "pid": self.agent.pid if self.agent is not None else None, "stages": stages,
                               "active_stage": self.record.get("active_stage", 0), "service": service},
                     "instances": instances, "business": self.business_snapshot(instances, incident_rows),
+                    "require_cli_approval": self.require_cli_approval,
                     "chat": self.chat_capability(), "conversations": self.conversation_snapshots(),
                     "incidents": sorted(incident_rows, key=lambda row: row["observed_at"], reverse=True),
                     "sessions": sorted(sessions, key=lambda row: row["started_at"], reverse=True),
                     "learning": self.learning_snapshot(), "memory": self.memory_snapshot(),
+                    "knowledge": knowledge_snapshot(self.root), "patrol_risk": self.patrol_risk_snapshot(),
                     "evolution": self.evolution_snapshot(),
                     "questions": self.question_snapshots(), "checks": checks,
                     "events": list(reversed(self.record["events"])), "errors": errors}
@@ -1219,7 +1299,10 @@ def make_server(workbench, host, port, html_path):
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise ValueError("Use a JSON object")
-                if body.get("action") in ("recovery_approve", "rollback_approve"):
+                action = body.get("action")
+                if action in ("recovery_approve", "rollback_approve") or (
+                    isinstance(action, str) and action.startswith("recovery_cli_")
+                ):
                     self.send(200, workbench.action(body, request_context={"transport": "http", "origin": origin,
                                                                          "host": self.headers.get("Host")}))
                 else:

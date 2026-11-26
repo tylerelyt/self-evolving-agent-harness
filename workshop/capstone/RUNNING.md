@@ -171,6 +171,61 @@ ENV_SCRIPT=workshop/capstone/patrol/environment.py
 
 ## 进阶实验
 
+### 在同一工作台观察运行和学习
+
+基础启动仍用 `make ui`。下面的操作都可以在独立的新工作台目录验证，原有证据会保留。
+
+| 要验证的行为 | 启动或操作 | 在哪里核对 |
+| --- | --- | --- |
+| 告警前研判 | `make ui UI_FLAGS=--patrol-risk-demo`，等订单出现健康基线后，在概览点「模拟订单响应变慢」 | 巡检发现里的原始工具回执。HTTP 仍然成功、外部告警为零，延迟升高后查近期变更，建议由工程师复核 |
+| 工程师纠正进入 Skill 学习 | 在一条事故里提出问题，收到调查结果后写下具体纠正，用「提交排查纠正」发送。完成恢复，等双实例组成学习批次 | 学习页查原会话、纠正和工具依据，再核候选请求。只有范围一致、补查取到证据并验证恢复的纠正能进入学习 |
+| 团队手册参与调查 | 配置下节的 OpenViking 地址与身份，以 `ONCALL_WORKBENCH_OPENVIKING=1 make ui` 启动。选定服务与环境，在记忆页的「团队手册」发布资料 | 事故对话的 `memory_lookup` 可回查经过验证的本地事故事实与远端手册原文。相同服务名在另一环境查不到这份手册 |
+| 候选版灰度与停投 | `make rollout OUT=workshop/capstone/runtime/rollout-01`。也可用 `make ui UI_FLAGS=--guarded-rollout`，让学习通过后的候选进入隔离试投 | `route.json` 记范围、样本、成本和决策，`report.json` 留停投后新会话的实际用版。样本不足或构成偏移时保持比例，硬护栏超限后停止分配候选 |
+
+试投使用本机双实例、脚本模型和独立的 HTTP 环境。新请求根据固定请求标识分组，试投结果不直接替换常驻服务使用的正式版本。生产身份、实际流量分配和长期监测参见[生产设计](PRODUCTION-DESIGN.md)。
+
+可用固定版本的 OpenViking 做本机核验。这个入口接通原生 Hermes、OpenViking 和 HTTP 服务，由本地脚本驱动模型。两路都读到同一轮的 `memory_lookup` 回执后，再查当前 HTTP 窗口。
+
+```bash
+PY=.deps/hermes-agent/.venv/bin/python
+"$PY" -B examples/23-oncall-agent/setup_openviking.py
+"$PY" -B workshop/capstone/check_workbench_knowledge.py \
+  --out workshop/capstone/runtime/knowledge-01 --with-incident
+```
+
+### 从 CLI 给一笔恢复授权
+
+用 `make ui UI_FLAGS=--require-cli-approval` 启动。完成调查和通知后，在事故记录中取得运行来源 `RUN/instance-b` 和事故 ID。工作台只显示恢复申请和验证，批准由另一终端完成。
+
+```bash
+PY=.deps/hermes-agent/.venv/bin/python
+CLI=workshop/capstone/recovery_cli.py
+URL=http://127.0.0.1:8765
+"$PY" -B "$CLI" --url "$URL" request --source "$SOURCE" --incident "$INCIDENT" --ticket "$TICKET"
+"$PY" -B "$CLI" --url "$URL" confirm --challenge "$CHALLENGE"
+"$PY" -B "$CLI" --url "$URL" execute --ticket "$TICKET"
+```
+
+`TICKET` 使用本机新文件。启动工作台的终端显示本次动作、目标和验证码，确认命令交互输入验证码。授权只适用本次动作、范围和有效期，重复提交会被拒绝。此处的确认身份是本地演练操作者。
+
+### 按原操作号接续一笔恢复
+
+启用一次恢复后，若工作台进程在执行器收到请求后退出，另一个进程可读取同一工作台状态目录：
+
+```bash
+.deps/hermes-agent/.venv/bin/python -B workshop/capstone/recovery_resume.py \
+  --state "$WORKBENCH_STATE" --incident "$INCIDENT"
+```
+
+接续命令只处理已批准且已提交的操作。它按同一操作号核对执行器已经保存的结果，无可靠结果时保留待核实状态。两个进程共享本机持久目录，旧租约代次在接续后不能提交写入。跨机器部署仍需共享的权威状态和有幂等能力的执行器。
+
+完整演练在隔离工作台中启动真实 HTTP 环境和 Hermes 脚本会话，复现回执落盘前退出、替代进程接续和恢复核验：
+
+```bash
+.deps/hermes-agent/.venv/bin/python -B workshop/capstone/recovery_rehearsal.py \
+  --out workshop/capstone/runtime/recovery-01
+```
+
 以下接入按需选择，不是启动基础系统的前置条件。
 
 ### 用 OpenViking 做跨实例交班

@@ -30,6 +30,7 @@ REQUEST_LOG_SOURCE = "live_lab_http_request_logs"
 CHANGE_SOURCE = "lab-environment-change"
 DEFAULT_STATE = Path(__file__).resolve().parents[1] / "runtime" / "hermes-patrol"
 WINDOW = 30
+DEMO_DELAY_MS = 620
 TELEMETRY_WINDOW = 240
 MAX_TELEMETRY_ROWS = 2048
 DIAGNOSTIC_V1 = "/diagnostics/v1"
@@ -273,6 +274,41 @@ def service_address(state, service):
     return address
 
 
+def demo_delay_enabled(state, service, environment_id=None):
+    if service not in SERVICES:
+        raise ValueError("Unknown lab service")
+    try:
+        if environment_id is None:
+            environment_id = load_json(state / "environment-scope.json")["environment_id"]
+        return load_json(state / f"{service}.demo-delay") == environment_id
+    except FileNotFoundError:
+        return False
+
+
+def set_demo_delay(state, service, enabled):
+    """Slow a scoped lab service's real responses without changing their HTTP status."""
+    if service not in SERVICES or type(enabled) is not bool:
+        raise ValueError("Select a lab service and a boolean delay setting")
+    with change_lock(state):
+        service_address(state, service)
+        environment_id = load_json(state / "environment-scope.json")["environment_id"]
+        marker = state / f"{service}.demo-delay"
+        before = demo_delay_enabled(state, service, environment_id)
+        if before != enabled:
+            if enabled:
+                write_json(marker, environment_id)
+            else:
+                marker.unlink(missing_ok=True)
+            _append_change(state, {
+                "type": "demo_delay_changed", "environment_id": environment_id, "service": service,
+                "actor": "lab-operator", "before": DEMO_DELAY_MS if before else 0,
+                "after": DEMO_DELAY_MS if enabled else 0,
+                "summary": f"{service} · {'增加实验响应延迟' if enabled else '撤除实验响应延迟'}",
+            })
+    return {"service": service, "environment_id": environment_id, "enabled": enabled,
+            "delay_ms": DEMO_DELAY_MS if enabled else 0, "changed": before != enabled}
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         return None
@@ -425,9 +461,14 @@ class Service:
             row["trace_id"] = trace_id
         self.requests.append(row)
 
+    def apply_demo_delay(self):
+        if demo_delay_enabled(self.state, self.name, self.environment_id):
+            time.sleep(DEMO_DELAY_MS / 1000)
+
     def request(self, *, probe=False, caller=None, trace_id=None, request_id=None):
         started = time.monotonic()
         time.sleep(random.uniform(.008, .035))
+        self.apply_demo_delay()
         # The shared profile puts the switch on the root. The single-caller lab puts it on the frontend.
         fault_scope = self.name if self.root_scoped else (caller or self.name)
         try:
@@ -485,6 +526,7 @@ class Service:
         except (OSError, HTTPException, ValueError):
             # A transport failure has no verified downstream span to export.
             status, trace_id = 502, None
+        self.apply_demo_delay()
         with self.lock:
             now = time.time()
             duration_ms = round((time.monotonic() - started) * 1000, 2)
@@ -710,6 +752,9 @@ def main():
     fault.add_argument("service", choices=SERVICES)
     fault.add_argument("mode", choices=("on", "off", "intermittent"))
     commands.add_parser("metrics").add_argument("service", choices=SERVICES)
+    commands.add_parser("demo-delay", help="Toggle the proactive patrol exercise on the orders service").add_argument(
+        "mode", choices=("on", "off"),
+    )
     args = parser.parse_args()
     state = args.state.resolve()
     if args.command == "serve":
@@ -717,6 +762,8 @@ def main():
         serve(state, args.trace_service, shared_root=args.shared_root)
     elif args.command == "metrics":
         print(json.dumps(get_snapshot(state, args.service)))
+    elif args.command == "demo-delay":
+        print(json.dumps(set_demo_delay(state, "orders", args.mode == "on")))
     else:
         load_json(state / "environment.json")[args.service]
         inject_fault(state, args.service, args.mode)
